@@ -1,11 +1,36 @@
 
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 # Only monitor this test folder
 TEST_FOLDER = Path("test_folder")
+def scan_folder(folder, algorithm):
+    files = {}
+
+    for path in folder.rglob("*"):
+        if path.is_file():
+            try:
+                file_hash = hash_file(path, algorithm)
+
+                relative_path = str(path.relative_to(folder))
+                files[relative_path] = file_hash
+
+            except OSError as error:
+                print(f"Could not read {path}: {error}")
+
+    return files
 BASELINE_FILE = Path("baseline.json")
+def save_baseline(data):
+    try:
+        with open(BASELINE_FILE, "w", encoding="utf-8") as file:
+            json.dump(data, file, indent=4)
+
+        print("Baseline saved successfully.")
+
+    except OSError as error:
+        print(f"Could not save baseline: {error}")
 
 ALGORITHMS = {
     "1": "sha256",
@@ -129,5 +154,61 @@ def main():
     save_baseline(baselines)
 
 
+def load_baseline():
+    try:
+        with open(BASELINE_FILE, "r", encoding="utf-8") as file:
+            return json.load(file)
+
+    except FileNotFoundError:
+        print("No baseline found. Run the baseline command first.")
+        return None
+
+    except (OSError, json.JSONDecodeError) as error:
+        print(f"Could not load baseline: {error}")
+        return None
+
+
+def compare_files(baseline, current):
+    added = []
+    modified = []
+    deleted = []
+
+    for path, current_hash in current.items():
+        if path not in baseline:
+            added.append(path)
+        elif baseline[path] != current_hash:
+            modified.append(path)
+
+    for path in baseline:
+        if path not in current:
+            deleted.append(path)
+
+    return added, modified, deleted
+
+
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) < 2:
+        print("Usage: python file_monitor.py [baseline|check]")
+
+    elif sys.argv[1] == "baseline":
+        result = scan_folder(TEST_FOLDER, "sha256")
+        save_baseline(result)
+
+    elif sys.argv[1] == "check":
+        baseline = load_baseline()
+
+        if baseline is not None:
+            current = scan_folder(TEST_FOLDER, "sha256")
+            added, modified, deleted = compare_files(baseline, current)
+
+            print("\nADDED FILES:")
+            print(added)
+
+            print("\nMODIFIED FILES:")
+            print(modified)
+
+            print("\nDELETED FILES:")
+            print(deleted)
+
+    else:
+        print("Invalid command. Use baseline or check.")
